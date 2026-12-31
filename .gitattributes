@@ -1,0 +1,4 @@
+* text=auto
+# LibRaw's build, kept byte for byte.
+libraw/** -text
+dist/** -text

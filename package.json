@@ -1,0 +1,23 @@
+{
+  "name": "safelight-libraw-decoder",
+  "private": true,
+  "version": "1.0.0",
+  "description": "LibRaw Decoder extension for Safelight: opens RAW photos with LibRaw.",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/copy-libraw.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run build && npm test",
+    "update-types": "node scripts/update-types.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.2.17",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16",
+    "vitest": "^4.1.10"
+  },
+  "keywords": ["safelight-extension"],
+  "license": "GPL-3.0-only"
+}
