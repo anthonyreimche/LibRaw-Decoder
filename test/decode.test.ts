@@ -10,7 +10,11 @@ import { SRGB_FROM_ACES } from "../src/colour";
 import { decode, readInfo, timeLimit, timeLimitForFrame, type DecoderDeps } from "../src/decode";
 import type { LibRaw, LibRawSettings } from "../src/libraw";
 import { createPool } from "../src/pool";
+import { srfGains } from "../src/srf";
+import { FIRST_READING } from "../src/version";
 import type { ImageDecodeRequest } from "../src/safelight";
+
+vi.mock("../src/srf", () => ({ srfGains: vi.fn(() => null) }));
 
 const MB = 1024 * 1024;
 const never = <T>(): Promise<T> => new Promise<T>(() => {});
@@ -108,6 +112,8 @@ describe("what LibRaw is asked", () => {
     expect(opens[0].settings).toEqual({
       outputBps: 16,
       useCameraWb: true,
+      userMul: [0, 0, 0, 0],
+      userFlip: -1,
       outputColor: 6,
       noAutoBright: true,
       userQual: 3,
@@ -320,12 +326,78 @@ describe("readInfo", () => {
       asShotMultipliers: [2, 1, 1.5],
       rawExposureBias: -0.72,
     });
-    expect(opens[0].settings).toEqual({ useCameraWb: true });
+    expect(opens[0].settings).toEqual({ useCameraWb: true, userMul: [0, 0, 0, 0], userFlip: -1, halfSize: false });
   });
 
   it("is null for a small file, or when LibRaw can't say", async () => {
     expect(await readInfo(request({ size: MB - 1 }), deps)).toBeNull();
     answers.metadata = async () => undefined;
     expect(await readInfo(request(), deps)).toBeNull();
+  });
+});
+
+// LibRaw reads the 0 as a quarter turn to the left.
+describe("a file whose EXIF orientation is 0", () => {
+  const quarterTurned = details({ width: 2, height: 4, raw_width: 6, raw_height: 4 });
+  beforeEach(() => void (answers.metadata = async () => quarterTurned));
+
+  it("has the frame its sensor does, and is decoded as it lies", async () => {
+    expect(await readInfo(request({ orientation: 0 }), deps)).toMatchObject({ width: 4, height: 2 });
+    expect(await readInfo(request({ orientation: 8 }), deps)).toMatchObject({ width: 2, height: 4 });
+    opens = [];
+    await decode(request({ orientation: 0 }), deps);
+    await decode(request({ orientation: 8 }), deps);
+    expect(opens.map((o) => o.settings.userFlip)).toEqual([0, -1]);
+  });
+
+  it("leaves nothing of its settings to the next file's headers", async () => {
+    await decode(request({ orientation: 0, fullSize: false, targetEdge: 1 }), deps);
+    opens = [];
+    await readInfo(request({ orientation: 6 }), deps);
+    expect(opens[0].settings).toMatchObject({ userFlip: -1, halfSize: false, userMul: [0, 0, 0, 0] });
+  });
+
+  it("stays turned for a photo edited on the first reading", async () => {
+    await decode(request({ orientation: 0, readAs: FIRST_READING }), deps);
+    expect(opens[0].settings.userFlip).toBe(-1);
+  });
+});
+
+describe("a Fujifilm RAW that names no exposure shift", () => {
+  beforeEach(() => {
+    answers.metadata = async () =>
+      details({ fuji: { ExpoMidPointShift: -999, DevelopmentDynamicRange: 65535, AutoDynamicRange: 65535 } });
+  });
+
+  it("is decoded as it was exposed", async () => {
+    const answer = await decode(request(), deps);
+    expect(answer.gain).toBe(2);
+    expect(answer).not.toHaveProperty("rawExposureBias");
+    expect(await readInfo(request(), deps)).not.toHaveProperty("rawExposureBias");
+  });
+
+  it("is blown out for a photo edited on the camera's preview, which Safelight then keeps showing", async () => {
+    const answer = await decode(request({ readAs: FIRST_READING }), deps);
+    expect(answer.gain).toBeGreaterThan(1e100);
+    expect(answer).not.toHaveProperty("rawExposureBias");
+  });
+});
+
+describe("a file whose four-colour balance is read from it", () => {
+  const gains: [number, number, number, number] = [1.5, 1, 2, 1.4];
+  beforeEach(() => {
+    vi.mocked(srfGains).mockReturnValue(gains);
+    answers.metadata = async () => details({ color_data: { cam_mul: [0, 1, 0, 0], pre_mul: [2.1, 0.9, 1.2, 1.2] } });
+  });
+  afterEach(() => void vi.mocked(srfGains).mockReturnValue(null));
+
+  it("is balanced by it, the white point it lowers restored", async () => {
+    expect((await decode(request(), deps)).gain).toBe(2);
+    expect(opens[0].settings).toMatchObject({ useCameraWb: false, userMul: gains });
+  });
+
+  it("is left to LibRaw for a photo edited on that", async () => {
+    await decode(request({ readAs: FIRST_READING }), deps);
+    expect(opens[0].settings).toMatchObject({ useCameraWb: true, userMul: [0, 0, 0, 0] });
   });
 });

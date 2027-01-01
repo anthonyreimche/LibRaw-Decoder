@@ -14,10 +14,11 @@ Which cameras it opens is on Safelight's [supported cameras](https://github.com/
 
 | Version | LibRaw |
 | --- | --- |
+| 1.0.2 | 0.22.1. Older RAWs read better: a Sony DSC-F828's in its own white balance, a Fujifilm's that names no exposure shift (such as the FinePix S9600) in full instead of the camera's preview, and one whose file leaves its turn unsaid the right way up |
 | 1.0.1 | 0.22.1. 16-megapixel Fujifilm X-Trans photos (X-Pro1, X-E1, X-E2, X-M1, X100S, X100T, X-T1, X-T10) open faster |
 | 1.0.0 | 0.22.1, exactly as Safelight 3.3 and earlier read RAWs |
 
-A new LibRaw can read some cameras a little differently, so an edited photo may change slightly when you switch versions. Your edits themselves are never touched, and going back brings the earlier look back. Safelight keeps the decodes of each version apart.
+A new version can read some cameras a little differently. A photo you edited keeps the version it was edited on, and its look, until you choose **Update processing**; photos without edits use the version you have. After going back to an earlier version, a photo edited on a newer one may look a little different. Your edits themselves are never touched. Safelight keeps the decodes of each version apart.
 
 ## Options
 

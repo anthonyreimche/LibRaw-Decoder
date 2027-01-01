@@ -10,7 +10,7 @@ import { decode, readInfo, type DecoderDeps } from "./decode";
 import { startLibRaw } from "./libraw";
 import { createPool, POOL_SIZE } from "./pool";
 import type { ImageDecoderContribution, SafelightAPI, SettingsField } from "./safelight";
-import { DECODER_VERSION, LIBRAW_FOLDER, LIBRAW_VERSION } from "./version";
+import { DECODER_VERSION, EARLIER_READINGS, LIBRAW_FOLDER, LIBRAW_VERSION } from "./version";
 
 /** Safelight knows this decoder by the id: it stands where its own LibRaw did. */
 export const DECODER_ID = "libraw";
@@ -46,6 +46,7 @@ export function libRawDecoder(deps: DecoderDeps): ImageDecoderContribution {
     extensions: EXTENSIONS,
     concurrency: POOL_SIZE,
     runsToEnd: true,
+    readsAs: EARLIER_READINGS,
     decode: (_file, request) => decode(request, deps),
     readInfo: (_file, request) => readInfo(request, deps),
     warm: () => deps.pool.warm(),

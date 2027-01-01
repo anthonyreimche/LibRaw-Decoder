@@ -1,4 +1,4 @@
-function Q(e) {
+function cn(e) {
 	return !e || e < 4 ? 1 : Math.min(8, e - 2);
 }
 function $(e, t, n = .75) {
@@ -132,12 +132,17 @@ var l = {
 ]), 
 // src/details.ts
 d = (e) => typeof e == "number" && Number.isFinite(e) ? e : 0, f = (e) => typeof e == "object" && e ? e : {};
-function p(e) {
-	let t = d(e.width), n = d(e.height);
-	return t > 0 && n > 0 ? {
-		width: t,
+function p(e, t = !1) {
+	let n = d(e.width), r = d(e.height);
+	if (!(n > 0 && r > 0)) return;
+	let i = n > r != d(e.raw_width) > d(e.raw_height);
+	return t && i ? {
+		width: r,
 		height: n
-	} : void 0;
+	} : {
+		width: n,
+		height: r
+	};
 }
 function m(e) {
 	let t = f(e.color_data).cam_mul;
@@ -149,39 +154,151 @@ function m(e) {
 		d(i)
 	] } : {};
 }
-function h(e) {
-	let t = function(e) {
+function h(e, t = null) {
+	let n = t ?? function(e) {
 		let { cam_mul: t, pre_mul: n } = f(e.color_data), r = (e) => Array.isArray(e) ? e.map(d).filter((e) => e > 0) : [], i = Array.isArray(t) && d(t[0]) > 0 && d(t[2]) > 0 ? r(t) : r(n);
 		return i.length >= 2 ? i : void 0;
 	}(e);
-	return t ? Math.max(...t) / Math.min(...t) : 1;
+	return n ? Math.max(...n) / Math.min(...n) : 1;
 }
-function g(e) {
-	let t = f(e.fuji), n = d(f(e.metadata_common).ExposureCalibrationShift) || d(t.ExpoMidPointShift);
-	if (n) return n;
-	let r = d(t.DevelopmentDynamicRange), i = r === 200 || r === 400 ? r : d(t.AutoDynamicRange);
-	return i === 200 || i === 400 ? -Math.log2(i / 100) : 0;
+var g = -999;
+function _(e, t = !1) {
+	let n = f(e.fuji), r = d(f(e.metadata_common).ExposureCalibrationShift) || d(n.ExpoMidPointShift);
+	if (r && (t || r !== g)) return r;
+	let i = d(n.DevelopmentDynamicRange), a = i === 200 || i === 400 ? i : d(n.AutoDynamicRange);
+	return a === 200 || a === 400 ? -Math.log2(a / 100) : 0;
 }
 // src/raf.ts
-var _ = "FUJIFILMCCD-RAW", v = 28, y = 32, b = (e) => String.fromCharCode(...e), x = (e) => e.byteLength >= 15 && b(new Uint8Array(e, 0, 15)) === _, S = /^(?:FINEPIX\s+)?(?:X-PRO\d|X-E\d|X-T(?!100\b|200\b)\d+|X-H\d+S?|X-S\d+|X100(?:S|T|F|V|VI)|X70|XQ[12]|X-M[15]|X[23]0)\b/i, 
+var v = "FUJIFILMCCD-RAW", y = 28, b = 32, x = (e) => String.fromCharCode(...e), S = (e) => e.byteLength >= 15 && x(new Uint8Array(e, 0, 15)) === v, C = /^(?:FINEPIX\s+)?(?:X-PRO\d|X-E\d|X-T(?!100\b|200\b)\d+|X-H\d+S?|X-S\d+|X100(?:S|T|F|V|VI)|X70|XQ[12]|X-M[15]|X[23]0)\b/i, 
+// src/srf.ts
+w = "DSC-F828", T = 0x49492a00, E = 272, ee = 34665, D = 37500, O = 200896, k = 0, A = {
+	red: 208,
+	green: 209
+}, j = 12, te = 3, ne = (() => {
+	let e = [
+		[
+			.7924,
+			-.191,
+			-.0777
+		],
+		[
+			-.8226,
+			1.5459,
+			.2998
+		],
+		[
+			-.1517,
+			.2199,
+			.6818
+		],
+		[
+			-.7242,
+			1.1401,
+			.3481
+		]
+	], t = [
+		[
+			.4124564,
+			.3575761,
+			.1804375
+		],
+		[
+			.2126729,
+			.7151522,
+			.072175
+		],
+		[
+			.0193339,
+			.119192,
+			.9503041
+		]
+	];
+	return e.map((e) => [
+		0,
+		1,
+		2
+	].map((n) => e.reduce((e, r, i) => e + r * t[i][n], 0)));
+})();
+function M(e) {
+	let t = function(e) {
+		let t = e / 100, n = t <= 66, r = n ? 255 : 329.698727446 * (t - 60) ** -.1332047592, i = n ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * (t - 60) ** -.0755148492, a = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307, o = (e) => {
+			let t = Math.min(1, Math.max(8e-4, e / 255));
+			return t <= .04045 ? t / 12.92 : ((t + .055) / 1.055) ** 2.4;
+		};
+		return [
+			o(r),
+			o(i),
+			o(a)
+		];
+	}(e), [n, r, i, a] = ne.map((e) => e.reduce((e, n, r) => e + n * t[r], 0));
+	return [
+		r / n,
+		1,
+		r / i,
+		r / a
+	];
+}
+var re = 2e3, ie = 12e3;
+function ae(e) {
+	let [t, n] = [re, ie];
+	for (let r = 0; r < 24; r++) {
+		let r = (t + n) / 2;
+		M(r)[0] < e ? t = r : n = r;
+	}
+	return M(t);
+}
+function N(e, t, n, r) {
+	let i = /* @__PURE__ */ new Uint32Array(128);
+	for (let e = 0; e < 4; e++) i[e] = r = Math.imul(r, 48828125) + 1;
+	i[3] = i[3] << 1 | (i[0] ^ i[2]) >>> 31;
+	for (let e = 4; e < 127; e++) i[e] = (i[e - 4] ^ i[e - 2]) << 1 | (i[e - 3] ^ i[e - 1]) >>> 31;
+	for (let r = 0, a = 127; r < n; r++, a++) i[a & 127] = i[a + 1 & 127] ^ i[a + 65 & 127], e.setUint32(t + r * 4, e.getUint32(t + r * 4) ^ i[a & 127]);
+}
+function P(e, t) {
+	let n = e.getUint16(t, !0), r = /* @__PURE__ */ new Map();
+	for (let i = 0; i < n; i++) {
+		let n = t + 2 + i * j, a = e.getUint16(n + 2, !0) === te;
+		r.set(e.getUint16(n, !0), a ? e.getUint16(n + 8, !0) : e.getUint32(n + 8, !0));
+	}
+	return {
+		values: r,
+		next: e.getUint32(t + 2 + n * j, !0)
+	};
+}
+function oe(e) {
+	let t = new DataView(e);
+	if (t.getUint32(0) !== T) return null;
+	let n = P(t, t.getUint32(4, !0)).values, r = new Uint8Array(e, n.get(E) ?? e.byteLength, 8);
+	if (String.fromCharCode(...r) !== w) return null;
+	let i = P(t, n.get(ee) ?? e.byteLength).values.get(D);
+	if (i === void 0 || i >= O) return null;
+	let a = O - i, o = t.getUint32(O + t.getUint8(O) * 4), s = new DataView(e.slice(i, O)), c = P(s, 0).next - i;
+	N(s, c, a - c >> 2, o);
+	let { values: l, next: u } = P(s, c), d = u - i;
+	N(s, d, a - d >> 2, l.get(k) ?? 0);
+	let f = P(s, d).values, p = (f.get(A.red) ?? 0) / (f.get(A.green) ?? 0);
+	return p > 0 && Number.isFinite(p) ? p : null;
+}
+// src/version.ts
+var F = "0.22.1", se = `libraw-${F}`, I = "0.22.1+4", ce = `${F}+5`, le = [I], 
 // src/decode.ts
-C = class extends Error {
+L = class extends Error {
 	constructor(e, t = {}) {
 		super(e), Object.assign(this, t);
 	}
-}, w = 65536, T = 1048576, E = (e) => 6e4 + e / 25e6 * 2e4, D = ({ width: e, height: t }) => Math.min(3e5, 6e4 + 2e3 * (e * t / 1e6)), O = 195e7, k = 16, A = 6, j = ({ width: e, height: t }, n, r) => e * t * (r ? A : k) + n, M = class extends Error {}, N = 5e3;
-function P(e, t, n, r) {
+}, ue = 65536, de = 1048576, R = (e) => 6e4 + e / 25e6 * 2e4, z = ({ width: e, height: t }) => Math.min(3e5, 6e4 + 2e3 * (e * t / 1e6)), B = 195e7, et = 16, tt = 6, V = ({ width: e, height: t }, n, r) => e * t * (r ? tt : et) + n, H = class extends Error {}, U = 5e3;
+function W(e, t, n, r) {
 	let i = Date.now(), a = n, o = !1, s = () => {}, c = new Promise((e, t) => {
-		s = () => t(new M(`no answer within ${Math.round(a / 1e3)} s`));
+		s = () => t(new H(`no answer within ${Math.round(a / 1e3)} s`));
 	});
 	c.catch(() => {});
 	let l = setTimeout(s, a);
-	return r.extendTime(a + N), {
+	return r.extendTime(a + U), {
 		call: (e) => Promise.race([e, c]).catch((e) => {
 			throw o = !0, e;
 		}),
 		extendTo(e) {
-			e <= a || (a = e, r.extendTime(a + N), clearTimeout(l), l = setTimeout(s, Math.max(0, i + a - Date.now())));
+			e <= a || (a = e, r.extendTime(a + U), clearTimeout(l), l = setTimeout(s, Math.max(0, i + a - Date.now())));
 		},
 		elapsed: () => Date.now() - i,
 		done(n) {
@@ -189,42 +306,80 @@ function P(e, t, n, r) {
 		}
 	};
 }
-function F(e) {
+function G(e) {
 	try {
 		return e.acquire();
 	} catch (e) {
-		throw new C(`its worker didn't start: ${I(e)}`, {
+		throw new L(`its worker didn't start: ${K(e)}`, {
 			transient: !0,
-			...L(e) ? { outOfMemory: !0 } : {}
+			...q(e) ? { outOfMemory: !0 } : {}
 		});
 	}
 }
-var I = (e) => e instanceof Error ? e.message : String(e), L = (e) => /allocation failed|out of memory|could not be allocated|unable to deserialize cloned data/i.test(I(e)), R = (e) => e instanceof RangeError || /\bOOM\b|bad_alloc|enlarge memory|Aborted\(/i.test(I(e)), z = !1, B = {
+var K = (e) => e instanceof Error ? e.message : String(e), q = (e) => /allocation failed|out of memory|could not be allocated|unable to deserialize cloned data/i.test(K(e)), nt = (e) => e instanceof RangeError || /\bOOM\b|bad_alloc|enlarge memory|Aborted\(/i.test(K(e)), J = {
+	asTheFileSays: -1,
+	none: 0
+}, Y = [
+	0,
+	0,
+	0,
+	0
+];
+function rt(e, { readAs: t, orientation: n }) {
+	let r = t === I;
+	return {
+		first: r,
+		unturned: !r && n === 0,
+		gains: r ? null : function(e) {
+			try {
+				let t = oe(e);
+				return t === null ? null : ae(t);
+			} catch {
+				return null;
+			}
+		}(e)
+	};
+}
+function it(e, t, { unturned: n, gains: r }) {
+	return {
+		outputBps: 16,
+		useCameraWb: !r,
+		userMul: r ?? Y,
+		userFlip: n ? J.none : J.asTheFileSays,
+		outputColor: 6,
+		noAutoBright: !0,
+		userQual: t && S(e) ? 2 : 3,
+		highlight: 2,
+		noAutoScale: !1,
+		halfSize: !1
+	};
+}
+var X = !1, at = {
 	1: 0,
 	3: 180,
 	6: 90,
 	8: 270
 };
-async function V(e, t, n, r, { cores: i, start: a }) {
-	let o = B[r ?? 1], s = Q(i());
-	if (z || s < 2 || o === void 0) return null;
-	z = !0;
+async function ot(e, t, n, r, { cores: i, start: a }) {
+	let o = at[r ?? 1], s = cn(i());
+	if (X || s < 2 || o === void 0) return null;
+	X = !0;
 	try {
 		let r = o % 180 == 0 ? n : {
 			width: n.height,
 			height: n.width
-		}, i = await c(e, t, r, s, a, D(n));
+		}, i = await c(e, t, r, s, a, z(n));
 		return !i || i.width !== r.width || i.height !== r.height ? null : {
 			banded: i,
 			turn: o
 		};
 	} finally {
-		z = !1;
+		X = !1;
 	}
 }
-function ee(e, t) {
+function st(e, t) {
 	let n = typeof e == "object" && e ? e : {}, r = n.data !== void 0 && (d(n.width) > 0 || d(n.height) > 0), i = r ? n.data : e, a = p(t), o = r ? d(n.width) : a?.width ?? d(t.raw_width), s = r ? d(n.height) : a?.height ?? d(t.raw_height);
-	if (!(i instanceof Uint8Array || i instanceof Uint16Array) || o < 2 || s < 2) throw new C("the image came without its size");
+	if (!(i instanceof Uint8Array || i instanceof Uint16Array) || o < 2 || s < 2) throw new L("the image came without its size");
 	for (let e of [
 		4,
 		3,
@@ -251,106 +406,99 @@ function ee(e, t) {
 			uncertain: !0
 		};
 	}
-	throw new C(`${i.length} samples don't make ${o}×${s}`);
+	throw new L(`${i.length} samples don't make ${o}×${s}`);
 }
-async function te(e, t) {
+async function ct(e, t) {
 	let { pool: n } = t, r = await e.read(), i = r.byteLength;
-	if (i < w) throw new C(`the file is too small (${i} bytes)`);
-	let a = function(e, t) {
-		return {
-			outputBps: 16,
-			useCameraWb: !0,
-			outputColor: 6,
-			noAutoBright: !0,
-			userQual: t && x(e) ? 2 : 3,
-			highlight: 2,
-			noAutoScale: !1,
-			halfSize: !1
-		};
-	}(r, t.fujifilmFaster()), o = !e.background && Q(t.cores()) > 1 && function(e) {
-		if (e.byteLength < 60 || !x(e)) return !1;
-		let t = new Uint8Array(e, v, y), n = t.indexOf(0);
-		return S.test(b(n === -1 ? t : t.subarray(0, n)).trim());
-	}(r), s = F(n), c = P(n, s, E(i), e), f, _ = !1, T = !1;
+	if (i < ue) throw new L(`the file is too small (${i} bytes)`);
+	let a = rt(r, e), o = it(r, t.fujifilmFaster(), a), s = !e.background && cn(t.cores()) > 1 && function(e) {
+		if (e.byteLength < 60 || !S(e)) return !1;
+		let t = new Uint8Array(e, y, b), n = t.indexOf(0);
+		return C.test(x(n === -1 ? t : t.subarray(0, n)).trim());
+	}(r), c = G(n), f = W(n, c, R(i), e), g, v = !1, w = !1;
 	try {
-		await c.call(s.open(new Uint8Array(o ? r.slice(0) : r), a));
-		let n = await c.call(s.metadata()) ?? {};
-		(f = p(n)) && c.extendTo(D(f));
-		let v = !!f && j(f, i, !1) > O, y = !e.fullSize && !!f && !!e.targetEdge && Math.floor(Math.max(f.width, f.height) / 2) >= e.targetEdge;
-		if (v || y) {
+		await f.call(c.open(new Uint8Array(s ? r.slice(0) : r), o));
+		let n = await f.call(c.metadata()) ?? {};
+		(g = p(n, a.unturned)) && f.extendTo(z(g));
+		let y = !!g && V(g, i, !1) > B, b = !e.fullSize && !!g && !!e.targetEdge && Math.floor(Math.max(g.width, g.height) / 2) >= e.targetEdge;
+		if (y || b) {
 			let t = await e.read().catch((e) => {
-				if (v) throw new C(`the file couldn't be read again: ${I(e)}`, { transient: !0 });
+				if (y) throw new L(`the file couldn't be read again: ${K(e)}`, { transient: !0 });
 				return null;
 			});
-			t && (_ = !0, await c.call(s.open(new Uint8Array(t), {
-				...a,
-				halfSize: _
+			t && (v = !0, await f.call(c.open(new Uint8Array(t), {
+				...o,
+				halfSize: v
 			})));
 		}
-		let b = o && !_ && f ? await V(r, a, f, e.orientation, t) : null;
-		o && !b && f && c.extendTo(c.elapsed() + D(f)), T = !!b;
-		let x = b ? {
-			data: b.banded.pixels,
-			width: b.banded.width,
-			height: b.banded.height
-		} : await c.call(s.imageData());
-		if (!x) throw new C("LibRaw gave no image");
-		let { data: S, width: w, height: E, channels: k, uncertain: A } = ee(x, n), M = h(n), N = g(n), P = _ && !!f && 2 * w <= f.width + 2;
-		return console.log(`[libraw] ${w}×${E}, ${S instanceof Uint16Array ? 16 : 8}-bit, ×${M.toFixed(2)} white point` + (N ? `, ${(-N).toFixed(2)} EV exposure bias` : "") + (P ? ", half size" : "") + (b ? `, ${b.banded.bands} bands` : "") + ` in ${(c.elapsed() / 1e3).toFixed(1)} s`), {
+		let x = s && !v && g ? await ot(r, o, g, a.unturned ? 1 : e.orientation, t) : null;
+		s && !x && g && f.extendTo(f.elapsed() + z(g)), w = !!x;
+		let S = x ? {
+			data: x.banded.pixels,
+			width: x.banded.width,
+			height: x.banded.height
+		} : await f.call(c.imageData());
+		if (!S) throw new L("LibRaw gave no image");
+		let { data: C, width: T, height: E, channels: ee, uncertain: D } = st(S, n), O = h(n, a.gains), k = _(n, a.first), A = _(n), j = v && !!g && 2 * T <= g.width + 2;
+		return console.log(`[libraw] ${T}×${E}, ${C instanceof Uint16Array ? 16 : 8}-bit, ×${O.toFixed(2)} white point` + (k ? `, ${(-k).toFixed(2)} EV exposure bias` : "") + (j ? ", half size" : "") + (x ? `, ${x.banded.bands} bands` : "") + ` in ${(f.elapsed() / 1e3).toFixed(1)} s`), {
 			kind: "samples",
-			width: w,
+			width: T,
 			height: E,
-			data: S,
-			channels: k,
+			data: C,
+			channels: ee,
 			curve: l,
 			matrix: u,
-			gain: M * 2 ** -N,
+			gain: O * 2 ** -k,
 			oriented: !0,
-			...b?.turn ? { turn: b.turn } : {},
+			...x?.turn ? { turn: x.turn } : {},
 			checkColour: !(d(n.is_foveon) > 0),
-			...A ? { uncertain: A } : {},
+			...D ? { uncertain: D } : {},
 			...m(n),
-			...N ? { rawExposureBias: N } : {},
-			...P && f ? {
-				sourceWidth: f.width,
-				sourceHeight: f.height
+			...A ? { rawExposureBias: A } : {},
+			...j && g ? {
+				sourceWidth: g.width,
+				sourceHeight: g.height
 			} : {},
-			...P && v ? { sizeLimited: !0 } : {}
+			...j && y ? { sizeLimited: !0 } : {}
 		};
 	} catch (e) {
-		throw ne(e, f, _ && !!f && j(f, i, !1) > O);
+		throw lt(e, g, v && !!g && V(g, i, !1) > B);
 	} finally {
-		c.done(T ? i : f && j(f, i, _));
+		f.done(w ? i : g && V(g, i, v));
 	}
 }
-function ne(e, t, n) {
-	return e instanceof C ? e : e instanceof M ? new C(e.message, { timedOut: !0 }) : L(e) ? new C(I(e), { outOfMemory: !0 }) : n && t && R(e) ? new C(`too large to decode (${t.width}×${t.height}): ${I(e)}`, { tooLarge: !0 }) : new C(I(e), { transient: !0 });
+function lt(e, t, n) {
+	return e instanceof L ? e : e instanceof H ? new L(e.message, { timedOut: !0 }) : q(e) ? new L(K(e), { outOfMemory: !0 }) : n && t && nt(e) ? new L(`too large to decode (${t.width}×${t.height}): ${K(e)}`, { tooLarge: !0 }) : new L(K(e), { transient: !0 });
 }
-async function re(e, { pool: t }) {
+var ut = {
+	useCameraWb: !0,
+	userMul: Y,
+	userFlip: J.asTheFileSays,
+	halfSize: !1
+};
+async function dt(e, { pool: t }) {
 	let n = await e.read();
-	if (n.byteLength < T) return null;
-	let r = F(t), i = P(t, r, E(n.byteLength), e);
+	if (n.byteLength < de) return null;
+	let r = G(t), i = W(t, r, R(n.byteLength), e);
 	try {
-		await i.call(r.open(new Uint8Array(n), { useCameraWb: !0 }));
-		let e = await i.call(r.metadata());
-		if (!e) return null;
-		let t = g(e);
+		await i.call(r.open(new Uint8Array(n), ut));
+		let t = await i.call(r.metadata());
+		if (!t) return null;
+		let a = _(t);
 		return {
-			...p(e),
-			...m(e),
-			...t ? { rawExposureBias: t } : {}
+			...p(t, e.orientation === 0),
+			...m(t),
+			...a ? { rawExposureBias: a } : {}
 		};
 	} finally {
 		i.done();
 	}
 }
 // src/libraw.ts
-var ie = (e) => typeof e == "object" && e ? e : void 0, ae = 64e7, H = 3e4, 
-// src/version.ts
-U = "0.22.1", W = `libraw-${U}`, G = `${U}+4`, 
+var en = (e) => typeof e == "object" && e ? e : void 0, tn = 64e7, nn = 3e4, 
 // src/index.ts
-K = "libraw", q = /* @__PURE__ */ ".nef,.cr2,.cr3,.arw,.arq,.dng,.orf,.raf,.pef,.srw,.rw2,.iiq,.3fr,.nrw,.kdc,.mos,.mrw,.erf,.sr2,.x3f,.srf,.dcr,.rwl,.fff,.gpr,.mef,.crw,.raw,.mdc".split(","), J = "fujifilmRawDecode", Y = [{
-	key: J,
+rn = "libraw", an = /* @__PURE__ */ ".nef,.cr2,.cr3,.arw,.arq,.dng,.orf,.raf,.pef,.srw,.rw2,.iiq,.3fr,.nrw,.kdc,.mos,.mrw,.erf,.sr2,.x3f,.srf,.dcr,.rwl,.fff,.gpr,.mef,.crw,.raw,.mdc".split(","), Z = "fujifilmRawDecode", on = [{
+	key: Z,
 	label: "Fujifilm RAW decoding",
 	type: "select",
 	default: "best",
@@ -363,20 +511,21 @@ K = "libraw", q = /* @__PURE__ */ ".nef,.cr2,.cr3,.arw,.arq,.dng,.orf,.raf,.pef,
 	}],
 	hint: "How Fujifilm RAW files are decoded. Best gives X-Trans photos their finest detail. Faster opens and exports them in about half the time, with a small loss of fine detail that is rarely visible. Applies to photos decoded from now on; a photo already in the develop cache keeps its decode."
 }];
-function X(e) {
+function sn(e) {
 	return {
-		id: K,
-		label: `LibRaw ${U}`,
-		version: G,
-		extensions: q,
+		id: rn,
+		label: `LibRaw ${F}`,
+		version: ce,
+		extensions: an,
 		concurrency: 3,
 		runsToEnd: !0,
-		decode: (t, n) => te(n, e),
-		readInfo: (t, n) => re(n, e),
+		readsAs: le,
+		decode: (t, n) => ct(n, e),
+		readInfo: (t, n) => dt(n, e),
 		warm: () => e.pool.warm()
 	};
 }
-var Z = null;
+var Q = null;
 function e(e) {
 	let t = () => function(e) {
 		let t = new Worker(e, { type: "module" }), n = null;
@@ -400,11 +549,11 @@ function e(e) {
 			open: async (e, t) => {
 				await r("open", [e, t], [e.buffer]);
 			},
-			metadata: async () => ie(await r("metadata", [!0])),
+			metadata: async () => en(await r("metadata", [!0])),
 			imageData: () => r("imageData", []),
 			terminate: () => t.terminate()
 		};
-	}(e.assetUrl(`dist/${W}/worker.js`)), n = function(e) {
+	}(e.assetUrl(`dist/${se}/worker.js`)), n = function(e) {
 		let t = /* @__PURE__ */ new Set(), n = [], r = /* @__PURE__ */ new Set(), i, a = !1, o = () => {
 			let n = e();
 			return t.add(n), n;
@@ -433,7 +582,7 @@ function e(e) {
 				return clearTimeout(i), i = void 0, n.pop() ?? o();
 			},
 			release(e, o = 0) {
-				!a && t.has(e) && (o > ae && r.add(e), n.push(e), r.size > 0 && n.length === t.size && (i ??= setTimeout(c, H)));
+				!a && t.has(e) && (o > tn && r.add(e), n.push(e), r.size > 0 && n.length === t.size && (i ??= setTimeout(c, nn)));
 			},
 			discard: s,
 			dispose() {
@@ -443,9 +592,9 @@ function e(e) {
 			}
 		};
 	}(t);
-	Z = () => n.dispose(), e.registerSettings({
+	Q = () => n.dispose(), e.registerSettings({
 		title: "LibRaw Decoder",
-		fields: Y,
+		fields: on,
 		keywords: [
 			"RAW",
 			"decoder",
@@ -453,16 +602,16 @@ function e(e) {
 			"X-Trans",
 			"LibRaw"
 		]
-	}), e.library.registerDecoder(X({
+	}), e.library.registerDecoder(sn({
 		pool: n,
 		start: t,
-		fujifilmFaster: () => e.settings.get(J, "best") === "faster",
+		fujifilmFaster: () => e.settings.get(Z, "best") === "faster",
 		cores: () => globalThis.navigator?.hardwareConcurrency
 	}));
 }
 function t() {
-	Z?.(), Z = null;
+	Q?.(), Q = null;
 }
-export { K as DECODER_ID, q as EXTENSIONS, J as FUJIFILM_SETTING, e as activate, t as deactivate, X as libRawDecoder };
+export { rn as DECODER_ID, an as EXTENSIONS, Z as FUJIFILM_SETTING, e as activate, t as deactivate, sn as libRawDecoder };
 
 //# sourceMappingURL=index.js.map

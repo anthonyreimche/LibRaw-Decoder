@@ -136,6 +136,10 @@ export interface ImageDecodeRequest {
     /** The photo's EXIF orientation tag (1 to 8), when known. Core turns an image
      *  that answers `oriented: false` by it. Needs Safelight 3.4.0. */
     orientation?: number;
+    /** An earlier version of your decoder to read the file as, one of your
+     *  `readsAs`: the photo was edited on its output. Without it, read the file as
+     *  your decoder does now. Needs Safelight 3.4.0. */
+    readAs?: string;
     /** The file's bytes, yours to change or hand to a Worker: cheaper than
      *  `file.arrayBuffer()`, as Safelight may hold them already. Each call gives a
      *  buffer of its own. Needs Safelight 3.4.0. */
@@ -257,6 +261,43 @@ export interface RawImageInfo {
     rawExposureBias?: number;
 }
 
+/** The still picture of a file that isn't a photo (FileTypeContribution). */
+export interface FileStill {
+    /** The picture at its full size, as a PNG, JPEG, WebP or AVIF in sRGB, the
+     *  right way up; null for a file you can't make one of, which is then in the
+     *  Library without a picture. */
+    image: Blob | null;
+    /** The file's own type, such as "video/mp4", kept as the photo's `mimeType`. */
+    mimeType: string;
+    /** When it was made (ms since the epoch), for the photo's date. Default the
+     *  file's modification time. */
+    taken?: number;
+    /** What else the Library shows of a photo, such as its camera. */
+    exif?: Partial<ExifData>;
+}
+
+/** A kind of file that isn't a photo and stands in the Library as one, such as
+ *  a video clip (see api.library.registerFileType). */
+export interface FileTypeContribution {
+    /** Globally unique, e.g. "my-ext.clip". */
+    id: string;
+    /** What such a file is called, such as "Video". */
+    label: string;
+    /** The file extensions it covers, such as [".mp4", ".mov"]. One Safelight
+     *  opens itself, or another extension's type covers, is left out with a
+     *  warning. */
+    extensions: readonly string[];
+    /** The still of the file behind `handle`, asked for when it is imported,
+     *  opened in Develop, exported or previewed again, several files at a time.
+     *  Read the file with `api.files.readRange`: it can be far larger than
+     *  memory. Give the same picture each time, as the person's edit is made on
+     *  it. Null for a file that isn't of your kind after all, which is then in the
+     *  Library without a picture, as with a null `image`. */
+    still(handle: FileSystemFileHandle, request: {
+        signal: AbortSignal;
+    }): Promise<FileStill | null>;
+}
+
 /** A decoder an extension offers for formats Safelight already reads (see
  *  api.library.registerDecoder). */
 export interface ImageDecoderContribution {
@@ -268,6 +309,12 @@ export interface ImageDecoderContribution {
      *  RAW cache) are filed under it, so a new version decodes afresh. Default
      *  "1". */
     version?: string;
+    /** The earlier versions this one can still read files as, such as
+     *  ["0.22.1+4"]: a photo edited on one of them is asked for as it
+     *  (ImageDecodeRequest.readAs) and looks the same, until its person chooses
+     *  Update processing. For Safelight's own decoders, whose version a photo keeps
+     *  (CatalogPhoto.decodedAs). Needs Safelight 3.4.0. */
+    readsAs?: readonly string[];
     /** The file extensions it reads, such as [".heic", ".heif"] or [".cr3"]:
      *  only extensions Safelight already imports. */
     extensions: readonly string[];
@@ -432,6 +479,12 @@ export interface CatalogPhoto {
      *  3.3.1 not looked at yet, which reads as 1, and on every other format. Needs
      *  Safelight 3.3.1. */
     fileReading?: number;
+    /** Which version of Safelight's own decoder the photo's edits were made on
+     *  (decoded-as.ts), as "<decoder>@<version>": "libraw@0.22.1+4". The photo is
+     *  read as that version, where the one that runs can (ImageDecoderContribution.
+     *  readsAs), until Update processing moves it on. Undefined on a photo without
+     *  edits, which is read by the version that runs. Needs Safelight 3.4.0. */
+    decodedAs?: string;
     /** Names the contents of the photo's file, and moves when the file is read
      *  again (Re-import, api.library.importInPlace, or an open that finds it saved
      *  since) with others in it, or opens at another size (file-revision.ts):
@@ -2195,6 +2248,11 @@ export interface KeyActionContribution {
      *  matched by one call, so a held state can't stick. Needs Safelight
      *  3.2.9. */
     onRelease?(): void;
+    /** Whether the action can run now, asked each time the command palette
+     *  opens: false greys it out there. A press of the keys calls `handler`
+     *  either way. Every `"press"` action is in the palette, one with no keys
+     *  (`defaultCombo: ""`) too. Needs Safelight 3.4.0. */
+    enabled?(): boolean;
 }
 
 /** An action in `api.keybindings.list()`. Earlier versions list only the
@@ -4415,6 +4473,19 @@ export interface SafelightAPI {
         /** React hook: every decoder, Safelight's then extensions', with the
          *  formats each reads. Needs Safelight 3.2.6. */
         useDecoders(): readonly ImageDecoderInfo[];
+        /** Show a kind of file Safelight doesn't open in the Library, such as video
+         *  clips. Each file is a photo record as any other: the project scan imports
+         *  it, it is rated, sorted, stacked, moved and renamed, and its
+         *  `fileHandle` is the file itself. Its picture is the still you give:
+         *  the grid shows it, Develop opens and edits it, and an export writes it,
+         *  saying so. `mimeType` tells such a photo from the others. Registering an
+         *  id you hold replaces it. A project open already is read again to find the
+         *  files. While your extension is off they show as missing originals, with
+         *  their ratings and edits kept. See FileTypeContribution. Needs Safelight
+         *  3.4.0. */
+        registerFileType(type: FileTypeContribution): void;
+        /** Take back a file type you registered. Needs Safelight 3.4.0. */
+        unregisterFileType(id: string): void;
         /** The EXIF and XMP Safelight reads when it imports a file, read before it
          *  is imported (to name it, sort it or file it by date): `exif`, the
          *  capture time as `dateCreated` (else the file's modification time), the
@@ -5169,7 +5240,7 @@ export type LoadedPreview = Blob & {
 };
 
 /** What a background rebuild of a photo changed (see mergeRebuiltPhoto). */
-export type RebuiltChange = Partial<Pick<CatalogPhoto, "thumbnailBlob" | "thumbnailUrl" | "previewEdit" | "width" | "height" | "rotation" | "exif" | "decodeError" | "fileSize" | "mimeType" | "dateCreated" | "metadataPending" | "undatedBy" | "fileReading" | "fileRevision" | "fileModified" | "fileHash">>;
+export type RebuiltChange = Partial<Pick<CatalogPhoto, "thumbnailBlob" | "thumbnailUrl" | "previewEdit" | "width" | "height" | "rotation" | "exif" | "decodeError" | "fileSize" | "mimeType" | "dateCreated" | "metadataPending" | "undatedBy" | "fileReading" | "decodedAs" | "fileRevision" | "fileModified" | "fileHash">>;
 
 export interface CatalogState {
     photos: CatalogPhoto[];
@@ -5237,6 +5308,15 @@ export interface CatalogState {
      *  profiles from now on, as one undo step. Update processing does this and
      *  draws the photos again. Needs Safelight 3.3.1. */
     readInFull: (ids: string[]) => Promise<void>;
+    /** Read the photos by the version of Safelight's decoder that runs, rather than
+     *  the one their edits were made on, as one undo step. Update processing does
+     *  this and draws the photos again. Needs Safelight 3.4.0. */
+    readByCurrentDecoder: (ids: string[]) => Promise<void>;
+    /** Core's own: note the decoder version the photos' edits were made on, by photo
+     *  id. Needs Safelight 3.4.0. */
+    noteDecodedAs: (notes: ReadonlyMap<string, string>) => Promise<void>;
+    /** Core's own: show such notes the storage made already. Needs Safelight 3.4.0. */
+    showDecodedAs: (notes: ReadonlyMap<string, string>) => void;
     setRating: (id: string, rating: number) => Promise<void>;
     setColorLabel: (id: string, label: ColorLabel) => Promise<void>;
     setFlag: (id: string, flag: FlagStatus) => Promise<void>;
@@ -5870,7 +5950,8 @@ export interface NativeUpdatesBridge {
      *  opened, or restarting once an AppImage has been replaced. */
     install(repo: string, tag: string): Promise<void>;
     /** What this copy can offer for a release with these asset names: install
-     *  it, replace itself and restart (an AppImage), or its release page (no
+     *  it, replace itself and restart (an AppImage), the store that updates it
+     *  (a snap, or a copy from the Microsoft Store), or its release page (no
      *  asset for this platform and processor, or a copy that can't install
      *  itself: Flatpak, Nix, Arch, an AppImage in a folder it can't write, a
      *  non-package Linux install). Optional: absent in older Electron builds. */
@@ -5881,7 +5962,7 @@ export interface NativeUpdatesBridge {
     outdatedPackage?(): Promise<string | null>;
 }
 
-export type UpdateSupport = "install" | "restart" | "release-page";
+export type UpdateSupport = "install" | "restart" | "store" | "microsoft-store" | "release-page";
 
 /** Window capture for the Report an issue dialogue. Privileged so extensions
  *  can't take silent captures of the whole window. */
@@ -5966,6 +6047,8 @@ export interface NativeWindowBridge {
     /** Resolves true when the window now draws the material; null clears it.
      *  False on a system or backend that can't draw it. */
     setMaterial(material: "acrylic" | "mica" | null): Promise<boolean>;
+    /** Tells the main process the language setting, for its own prompts and errors. */
+    setLanguage(setting: string): Promise<void>;
     /** Opens the pop-out, or brings it forward when it is open already. The main
      *  process opens it: a page that opened it itself would hold its object. */
     openApp(kind: "module", module: string): Promise<void>;
@@ -6897,10 +6980,12 @@ export interface CommandRunContext extends CommandOutput {
     /** The photos it acts on: the Terminal's targets (the Develop photo or the
      *  Library selection), or the photos the CLI chose. May be empty. */
     photos: CatalogPhoto[];
-    /** "app" when it runs in Safelight (the Terminal, or another extension
-     *  through `run`), "cli" when the `safelight` command runs it. */
+    /** "app" when it runs in Safelight (the command palette, the Terminal, or
+     *  another extension through `run`), "cli" when the `safelight` command runs
+     *  it. */
     caller: "app" | "cli";
-    /** The extension id that ran it, or "cli". */
+    /** The extension id that ran it, "safelight" for the command palette, or
+     *  "cli". */
     from: string;
     /** Aborts when the person stops the command (Ctrl+C, the Terminal's stop).
      *  Stop at the next point you can. */
@@ -6965,12 +7050,14 @@ export interface FinishedCommand {
     /** The words after the verb, as typed. */
     words: string[];
     photoIds: string[];
-    /** The extension that ran it through `run`, such as the Terminal. */
+    /** The extension that ran it through `run`, such as the Terminal, or
+     *  "safelight" for the command palette. */
     extensionId: string;
 }
 
 /** Verbs an extension adds to Safelight's consoles. A command registered here
- *  runs in the app through `run` (the Terminal extension's console), and one
+ *  runs in the app through `run` (the Terminal extension's console) and, from
+ *  Safelight 3.4.0, from the command palette (Ctrl+Shift+P), and one
  *  the manifest also declares under `commands` runs from the `safelight` CLI
  *  too, as `safelight <name> <words…> [-- photos…]`. Dropped when the
  *  extension stops. Needs Safelight 3.2.6. */
@@ -6996,8 +7083,8 @@ export interface CommandsAPI {
         result: unknown;
         saved: string[];
     }>;
-    /** Called after each command an extension runs through `run` in this window
-     *  ends well, for a tool that keeps what the person does, such as a recorder;
+    /** Called after each command run in this window, by an extension through
+     *  `run` or from the command palette, ends well, for a tool that keeps what the person does, such as a recorder;
      *  a command that throws isn't told. Returns the unsubscribe function. Needs
      *  the same permission as `run`: without it the call throws a
      *  NotAllowedError. Needs Safelight 3.3.1. */
@@ -8145,9 +8232,11 @@ export interface ExportJob {
  *    Colours and detail may differ;
  *  - "smaller": a frame smaller than the size asked for, the whole one being too
  *    large for this computer to read or draw;
+ *  - "still": the picture an extension gives of a file that isn't a photo, such
+ *    as a video clip (api.library.registerFileType);
  *  - "incomplete": what could be read of a RAW whose file is cut short on disk:
  *    part of the photo may be missing, or it is the camera's preview. */
-export type StandInKind = "preview" | "decoder" | "smaller" | "incomplete";
+export type StandInKind = "preview" | "decoder" | "smaller" | "still" | "incomplete";
 
 export interface ExportResult {
     exported: number;
@@ -11916,7 +12005,7 @@ export type BandWeight = (distance: number, radius: number) => number;
  *  storage's origin, which orders two changes stamped at the same time. */
 export type ChangeStamp = [at: number, by: string];
 
-export type PhotoGroup = "location" | "shape" | "file" | "rating" | "colorLabel" | "flag" | "keywords" | "decodeError" | "copyName" | "stack" | "inputProfile" | "fileReading" | "created";
+export type PhotoGroup = "location" | "shape" | "file" | "rating" | "colorLabel" | "flag" | "keywords" | "decodeError" | "copyName" | "stack" | "inputProfile" | "fileReading" | "decodedAs" | "created";
 
 /** A photo record's stamps, by group. */
 export type PhotoStamps = Partial<Record<PhotoGroup, ChangeStamp>>;

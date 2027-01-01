@@ -20,11 +20,14 @@ export interface Size {
 }
 
 /** The visible image without the masked sensor borders. The wrapper swaps the two
- *  for a quarter-turn flip, so they arrive upright. */
-export function frameOf(details: Details): Size | undefined {
+ *  for a quarter-turn flip, so they arrive upright. `unturned`: the file leaves its
+ *  turn unsaid, and LibRaw has swapped them for the quarter turn it takes that for. */
+export function frameOf(details: Details, unturned = false): Size | undefined {
   const width = num(details.width);
   const height = num(details.height);
-  return width > 0 && height > 0 ? { width, height } : undefined;
+  if (!(width > 0 && height > 0)) return undefined;
+  const turned = width > height !== num(details.raw_width) > num(details.raw_height);
+  return unturned && turned ? { width: height, height: width } : { width, height };
 }
 
 /** The camera's as-shot multipliers. This build gives none of LibRaw's camera
@@ -51,22 +54,27 @@ function scaleMultipliers(details: Details): number[] | undefined {
  *  their LARGEST so no channel can exceed 65535, which parks the least amplified
  *  channel's sensor white at 65535 / max(mul): about a stop down, and varying with
  *  the white balance. This undoes it in float, where the other channels keep their
- *  headroom above 1. */
-export function highlightModeScale(details: Details): number {
-  const mul = scaleMultipliers(details);
+ *  headroom above 1. `gains`: the multipliers the decode was given, if any. */
+export function highlightModeScale(details: Details, gains: readonly number[] | null = null): number {
+  const mul = gains ?? scaleMultipliers(details);
   return mul ? Math.max(...mul) / Math.min(...mul) : 1;
 }
+
+/** What LibRaw gives for a Fujifilm exposure shift the file doesn't name. */
+const UNSTATED_SHIFT = -999;
 
 /** EV by which the sensor was exposed under the tagged ISO, or 0. Fujifilm's DR
  *  modes buy highlight room that way and let the camera JPEG push it back; the RAF
  *  records the amount as RawExposureBias (tag 0x9650: -0.72 at DR100, -1.72 at
  *  DR200, -2.72 at DR400), which LibRaw surfaces as ExpoMidPointShift and folds into
  *  ExposureCalibrationShift without ever applying it. Bodies that predate the tag
- *  still record which DR mode they developed. */
-export function rawExposureBias(details: Details): number {
+ *  still record which DR mode they developed, and where a file names neither, LibRaw
+ *  has a stand-in for the tag. The first reading took that for a shift, which left
+ *  nothing of the frame (`standInCounts`). */
+export function rawExposureBias(details: Details, standInCounts = false): number {
   const fuji = recordOf(details.fuji);
   const tagged = num(recordOf(details.metadata_common).ExposureCalibrationShift) || num(fuji.ExpoMidPointShift);
-  if (tagged) return tagged;
+  if (tagged && (standInCounts || tagged !== UNSTATED_SHIFT)) return tagged;
   // An unset DR tag arrives as the 65535 sentinel; only the two real modes count.
   const developed = num(fuji.DevelopmentDynamicRange);
   const dr = developed === 200 || developed === 400 ? developed : num(fuji.AutoDynamicRange);

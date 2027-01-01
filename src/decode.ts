@@ -14,7 +14,9 @@ import { asShotOf, frameOf, highlightModeScale, num, rawExposureBias, type Detai
 import type { LibRaw, LibRawSettings } from "./libraw";
 import type { Pool } from "./pool";
 import { isFujifilmRaw, isXTransRaf } from "./raf";
+import { srfGains, type FourGains } from "./srf";
 import type { DecodedImageResult, DecodeError, ImageDecodeRequest, RawImageInfo } from "./safelight";
+import { FIRST_READING } from "./version";
 
 export interface DecoderDeps {
   pool: Pool;
@@ -136,10 +138,33 @@ const outOfMemory = (e: unknown): boolean =>
 const outgrewHeap = (e: unknown): boolean =>
   e instanceof RangeError || /\bOOM\b|bad_alloc|enlarge memory|Aborted\(/i.test(messageOf(e));
 
-function settingsFor(buffer: ArrayBuffer, fujifilmFaster: boolean): LibRawSettings {
+// LibRaw's user_flip: turn the frame as the file says, or not at all.
+const FLIP = { asTheFileSays: -1, none: 0 } as const;
+// LibRaw's user_mul when the balance isn't given.
+const NO_GAINS: FourGains = [0, 0, 0, 0];
+
+/** How a file is read: as of this version, or as the first reading had it. */
+interface Reading {
+  first: boolean;
+  /** Its EXIF orientation is 0, which says nothing of a turn. LibRaw takes that for a
+   *  quarter turn to the left, and the first reading went along with it. */
+  unturned: boolean;
+  /** The balance of a four-colour sensor, which LibRaw doesn't take from the file. */
+  gains: FourGains | null;
+}
+
+function readingOf(buffer: ArrayBuffer, { readAs, orientation }: ImageDecodeRequest): Reading {
+  const first = readAs === FIRST_READING;
+  return { first, unturned: !first && orientation === 0, gains: first ? null : srfGains(buffer) };
+}
+
+function settingsFor(buffer: ArrayBuffer, fujifilmFaster: boolean, { unturned, gains }: Reading): LibRawSettings {
   return {
     outputBps: 16,
-    useCameraWb: true,
+    // Gains given count only without the camera's.
+    useCameraWb: !gains,
+    userMul: gains ?? NO_GAINS,
+    userFlip: unturned ? FLIP.none : FLIP.asTheFileSays,
     outputColor: OUTPUT_ACES,
     // Its automatic brightening scaled each image so about 1% of its pixels
     // clipped to white: the very data highlight recovery needs.
@@ -229,7 +254,8 @@ export async function decode(request: ImageDecodeRequest, deps: DecoderDeps): Pr
   const buffer = await request.read();
   const bytes = buffer.byteLength;
   if (bytes < SMALLEST_FILE) throw new NoImage(`the file is too small (${bytes} bytes)`);
-  const settings = settingsFor(buffer, deps.fujifilmFaster());
+  const reading = readingOf(buffer, request);
+  const settings = settingsFor(buffer, deps.fujifilmFaster(), reading);
   // A band decode opens the file once a band, so the buffer stays here.
   const bandable = !request.background && bandCount(deps.cores()) > 1 && isXTransRaf(buffer);
 
@@ -242,7 +268,7 @@ export async function decode(request: ImageDecodeRequest, deps: DecoderDeps): Pr
   try {
     await watched.call(instance.open(new Uint8Array(bandable ? buffer.slice(0) : buffer), settings));
     const details = (await watched.call(instance.metadata())) ?? {};
-    frame = frameOf(details);
+    frame = frameOf(details, reading.unturned);
     if (frame) watched.extendTo(timeLimitForFrame(frame));
     // open() reads only the header, so the frame is known before the unpack.
     const mustHalve = !!frame && heapPeak(frame, bytes, false) > HEAP_BUDGET;
@@ -258,7 +284,7 @@ export async function decode(request: ImageDecodeRequest, deps: DecoderDeps): Pr
         await watched.call(instance.open(new Uint8Array(again), { ...settings, halfSize }));
       }
     }
-    const bands = bandable && !halfSize && frame ? await bandedFrame(buffer, settings, frame, request.orientation, deps) : null;
+    const bands = bandable && !halfSize && frame ? await bandedFrame(buffer, settings, frame, reading.unturned ? 1 : request.orientation, deps) : null;
     // Bands that gave up leave the whole decode its full time from here.
     if (bandable && !bands && frame) watched.extendTo(watched.elapsed() + timeLimitForFrame(frame));
     headerOnly = !!bands;
@@ -268,8 +294,9 @@ export async function decode(request: ImageDecodeRequest, deps: DecoderDeps): Pr
     if (!answer) throw new NoImage("LibRaw gave no image");
     const { data, width, height, channels, uncertain } = pixelsOf(answer, details);
 
-    const scale = highlightModeScale(details);
-    const bias = rawExposureBias(details);
+    const scale = highlightModeScale(details, reading.gains);
+    const bias = rawExposureBias(details, reading.first);
+    const reported = rawExposureBias(details);
     // Half size is ignored for a sensor with no mosaic to bin (Foveon).
     const reduced = halfSize && !!frame && 2 * width <= frame.width + 2;
     console.log(
@@ -294,7 +321,7 @@ export async function decode(request: ImageDecodeRequest, deps: DecoderDeps): Pr
       checkColour: !(num(details.is_foveon) > 0),
       ...(uncertain ? { uncertain } : {}),
       ...asShotOf(details),
-      ...(bias ? { rawExposureBias: bias } : {}),
+      ...(reported ? { rawExposureBias: reported } : {}),
       ...(reduced && frame ? { sourceWidth: frame.width, sourceHeight: frame.height } : {}),
       ...(reduced && mustHalve ? { sizeLimited: true } : {}),
     };
@@ -320,6 +347,10 @@ function classified(e: unknown, frame: Size | undefined, atItsSmallest: boolean)
   return new NoImage(messageOf(e), { transient: true });
 }
 
+// LibRaw keeps a setting an open leaves out: these would otherwise be the last
+// decode's on the instance, and the frame's size goes by both.
+const HEADER_SETTINGS: LibRawSettings = { useCameraWb: true, userMul: NO_GAINS, userFlip: FLIP.asTheFileSays, halfSize: false };
+
 /** What the RAW's headers tell, without decoding it; null when LibRaw can't say. */
 export async function readInfo(request: ImageDecodeRequest, { pool }: DecoderDeps): Promise<RawImageInfo | null> {
   const buffer = await request.read();
@@ -327,11 +358,11 @@ export async function readInfo(request: ImageDecodeRequest, { pool }: DecoderDep
   const instance = take(pool);
   const watched = watch(pool, instance, timeLimit(buffer.byteLength), request);
   try {
-    await watched.call(instance.open(new Uint8Array(buffer), { useCameraWb: true }));
+    await watched.call(instance.open(new Uint8Array(buffer), HEADER_SETTINGS));
     const details = await watched.call(instance.metadata());
     if (!details) return null;
     const bias = rawExposureBias(details);
-    return { ...frameOf(details), ...asShotOf(details), ...(bias ? { rawExposureBias: bias } : {}) };
+    return { ...frameOf(details, request.orientation === 0), ...asShotOf(details), ...(bias ? { rawExposureBias: bias } : {}) };
   } finally {
     watched.done();
   }

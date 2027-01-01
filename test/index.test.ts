@@ -48,7 +48,7 @@ afterEach(() => {
 
 describe("the decoder it registers", () => {
   it("stands where Safelight's own LibRaw did, its decodes filed as that one's were", () => {
-    expect(start().decoder).toMatchObject({ id: "libraw", label: "LibRaw 0.22.1", version: "0.22.1+4", concurrency: 3, runsToEnd: true });
+    expect(start().decoder).toMatchObject({ id: "libraw", label: "LibRaw 0.22.1", version: "0.22.1+5", readsAs: ["0.22.1+4"], concurrency: 3, runsToEnd: true });
   });
 
   it("reads what its manifest says, so Safelight knows it while it is off", () => {
