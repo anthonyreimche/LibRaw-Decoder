@@ -32,6 +32,7 @@ let deps: DecoderDeps;
 function fakeLibRaw(): LibRaw {
   const instance = ++started;
   return {
+    loaded: Promise.resolve(),
     open: (data, settings) => {
       opens.push({ instance, bytes: data.byteLength, settings });
       structuredClone(data.buffer, { transfer: [data.buffer] });

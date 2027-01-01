@@ -136,6 +136,7 @@ function fakeLibRaw(width: number, height: number, log: FakeLog, opts: { failCro
     let crop: [number, number, number, number] = [0, 0, width, height];
     let settings: Record<string, unknown> = {};
     return {
+      loaded: Promise.resolve(),
       async open(_bytes, s) {
         settings = s;
         log.opens.push(settings);

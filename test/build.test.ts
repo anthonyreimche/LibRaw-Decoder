@@ -61,6 +61,12 @@ describe.each(BUILT)("LibRaw $libraw's worker", ({ source }) => {
     expect(await call("open", new Uint8Array(INITIAL_HEAP), {})).toEqual({ error: "out of memory" });
   });
 
+  it("answers a call made before any file, which says it has loaded, and reads on the same after it", async () => {
+    const call = await worker(source);
+    expect((await call("metadata")).error).toBeUndefined();
+    expect(await call("open", new Uint8Array(100_000), {})).toEqual({ error: undefined });
+  });
+
   it("answers a file it can't read without an error", async () => {
     const call = await worker(source);
     expect(await call("open", new Uint8Array(100_000), {})).toEqual({ error: undefined });
