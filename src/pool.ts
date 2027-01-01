@@ -32,11 +32,17 @@ export interface Pool {
   dispose(): void;
 }
 
-export function createPool(start: () => LibRaw): Pool {
+export interface PoolOptions {
+  /** End every instance once none has been used for this long; without it they stay. */
+  restAfterMs?: number;
+}
+
+export function createPool(start: () => LibRaw, { restAfterMs }: PoolOptions = {}): Pool {
   const all = new Set<LibRaw>();
   const free: LibRaw[] = [];
   const heavy = new Set<LibRaw>();
   let recycling: ReturnType<typeof setTimeout> | undefined;
+  let resting: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
   const make = (): LibRaw => {
@@ -44,7 +50,7 @@ export function createPool(start: () => LibRaw): Pool {
     all.add(instance);
     return instance;
   };
-  const discard = (instance: LibRaw): void => {
+  const end = (instance: LibRaw): void => {
     all.delete(instance);
     heavy.delete(instance);
     instance.terminate();
@@ -61,8 +67,24 @@ export function createPool(start: () => LibRaw): Pool {
       } catch (e) {
         console.warn("[libraw] an instance couldn't be replaced", e);
       }
-      discard(instance);
+      end(instance);
     }
+  };
+
+  const endAll = (): void => {
+    resting = undefined;
+    for (const instance of [...all]) end(instance);
+    free.length = 0;
+  };
+  const whenIdle = (): void => {
+    if (disposed || free.length !== all.size) return;
+    if (restAfterMs !== undefined) resting ??= setTimeout(endAll, restAfterMs);
+    if (heavy.size > 0) recycling ??= setTimeout(recycle, RECYCLE_IDLE_MS);
+  };
+  const awake = (): void => {
+    clearTimeout(recycling);
+    clearTimeout(resting);
+    recycling = resting = undefined;
   };
 
   return {
@@ -74,22 +96,23 @@ export function createPool(start: () => LibRaw): Pool {
       }
     },
     acquire() {
-      clearTimeout(recycling);
-      recycling = undefined;
+      awake();
       return free.pop() ?? make();
     },
     release(instance, peakBytes = 0) {
       if (disposed || !all.has(instance)) return;
       if (peakBytes > HEAVY_PEAK_BYTES) heavy.add(instance);
       free.push(instance);
-      if (heavy.size > 0 && free.length === all.size) recycling ??= setTimeout(recycle, RECYCLE_IDLE_MS);
+      whenIdle();
     },
-    discard,
+    discard(instance) {
+      end(instance);
+      whenIdle();
+    },
     dispose() {
       disposed = true;
-      clearTimeout(recycling);
-      for (const instance of [...all]) discard(instance);
-      free.length = 0;
+      awake();
+      endAll();
     },
   };
 }

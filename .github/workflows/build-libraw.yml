@@ -1,0 +1,41 @@
+name: Build LibRaw
+
+on:
+  workflow_dispatch:
+    inputs:
+      libraw:
+        description: LibRaw release (one that versions.json pins)
+        required: true
+        default: 0.22.3
+      x3f:
+        description: Sigma X3F support
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: libraw-build
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: node build.mjs --libraw "$LIBRAW" $X3F --jobs 4
+        env:
+          LIBRAW: ${{ inputs.libraw }}
+          X3F: ${{ inputs.x3f && '--x3f' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libraw-wasm
+          path: libraw-build/out/
+          if-no-files-found: error

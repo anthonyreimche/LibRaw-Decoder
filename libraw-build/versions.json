@@ -1,0 +1,39 @@
+{
+  "emscripten": {
+    "version": "4.0.1",
+    "release": "5ff495a591978fdf8a16f2d172be3616f3150d1e",
+    "archives": {
+      "linux-x64": {
+        "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/5ff495a591978fdf8a16f2d172be3616f3150d1e/wasm-binaries.tar.xz",
+        "sha256": "7b2b64b1bc15555696f78cbcb54c8d75832222d1578270ff5f56a8024c9a0dbc"
+      },
+      "darwin-x64": {
+        "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/5ff495a591978fdf8a16f2d172be3616f3150d1e/wasm-binaries.tar.xz",
+        "sha256": "d089eba9c3cad675bbd7d3318aec166ebe5ba984a6c5291136c09c68324d9818"
+      },
+      "darwin-arm64": {
+        "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/5ff495a591978fdf8a16f2d172be3616f3150d1e/wasm-binaries-arm64.tar.xz",
+        "sha256": "c8359b334bad71719e8d29e796ca7b63891e0305987b2572eb5a2f020e34f773"
+      },
+      "win32-x64": {
+        "url": "https://storage.googleapis.com/webassembly/emscripten-releases-builds/win/5ff495a591978fdf8a16f2d172be3616f3150d1e/wasm-binaries.zip",
+        "sha256": "9cf861339327f3657281c5c8c18aa723323acffe3b3d1c3807b9d4576d097e0e"
+      }
+    }
+  },
+  "lcms2": {
+    "version": "2.19.1",
+    "url": "https://github.com/mm2/Little-CMS/releases/download/lcms2.19.1/lcms2-2.19.1.tar.gz",
+    "sha256": "bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8"
+  },
+  "libraw": {
+    "0.22.1": {
+      "url": "https://www.libraw.org/data/LibRaw-0.22.1.tar.gz",
+      "sha256": "a789dc4e2409e2901d93793a4e0b80c7b49d0d97cf6ad71c850eb7616acfd786"
+    },
+    "0.22.3": {
+      "url": "https://www.libraw.org/data/LibRaw-0.22.3.tar.gz",
+      "sha256": "789f3c33466210a1a0907f747a97c715d21bbf4af712f257fcbbd90111b227e4"
+    }
+  }
+}

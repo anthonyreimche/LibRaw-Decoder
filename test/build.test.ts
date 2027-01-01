@@ -7,11 +7,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIBRAW_FOLDER, LIBRAW_VERSION } from "../src/version";
+import { CURRENT, EARLIER } from "../src/version";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BUILT = [{ ...CURRENT, source: "libraw" }, ...EARLIER.map((build) => ({ ...build, source: `earlier/${build.libraw}` }))];
 const INITIAL_HEAP = 256 * 1024 * 1024;
 
 interface Reply {
@@ -20,8 +21,9 @@ interface Reply {
 }
 type Call = (fn: string, ...args: unknown[]) => Promise<Reply>;
 
-async function worker(): Promise<Call> {
-  const wasm = readFileSync(join(ROOT, "libraw/libraw.wasm"));
+let loads = 0;
+async function worker(source: string): Promise<Call> {
+  const wasm = readFileSync(join(ROOT, source, "libraw.wasm"));
   let answered: (reply: Reply) => void = () => {};
   const scope = {
     onmessage: null as ((e: { data: unknown }) => Promise<void>) | null,
@@ -33,9 +35,7 @@ async function worker(): Promise<Call> {
   vi.stubGlobal("WorkerGlobalScope", class {});
   vi.stubGlobal("location", scope.location);
   vi.stubGlobal("fetch", async () => new Response(wasm, { headers: { "Content-Type": "application/wasm" } }));
-  vi.resetModules();
-  // @ts-expect-error LibRaw's worker has no types
-  await import("../libraw/worker.js");
+  await import(/* @vite-ignore */ `${pathToFileURL(join(ROOT, source, "worker.js")).href}?${++loads}`);
   return (fn, ...args) =>
     new Promise((resolve) => {
       answered = resolve;
@@ -52,9 +52,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("LibRaw's worker", () => {
+describe.each(BUILT)("LibRaw $libraw's worker", ({ source }) => {
   it("says a call ran out of memory when its heap can't grow", async () => {
-    const call = await worker();
+    const call = await worker(source);
     WebAssembly.Memory.prototype.grow = () => {
       throw new RangeError("WebAssembly.Memory.grow(): Unable to grow instance memory");
     };
@@ -62,7 +62,7 @@ describe("LibRaw's worker", () => {
   });
 
   it("answers a file it can't read without an error", async () => {
-    const call = await worker();
+    const call = await worker(source);
     expect(await call("open", new Uint8Array(100_000), {})).toEqual({ error: undefined });
     expect(await call("imageData")).toEqual({ error: undefined });
   });
@@ -72,13 +72,17 @@ describe("the LibRaw that ships", () => {
   // The module doesn't say its version: a new build is a new line here.
   const BUILDS: Record<string, string> = {
     "0.22.1": "6485db88334b6dbc87d539dcc504c017d10dbfe34f5a1a502ed6af344660e129",
+    "0.22.3": "23445cfc53477d6a073da8fe1e1a70687f3c352a9b5cd0b99400d0741e98cd68",
   };
 
-  it("is the build of the version this extension names", () => {
-    const wasm = readFileSync(join(ROOT, "libraw/libraw.wasm"));
-    expect(createHash("sha256").update(wasm).digest("hex")).toBe(BUILDS[LIBRAW_VERSION]);
+  it.each(BUILT)("is the build of version $libraw", ({ libraw, source }) => {
+    const wasm = readFileSync(join(ROOT, source, "libraw.wasm"));
+    expect(createHash("sha256").update(wasm).digest("hex")).toBe(BUILDS[libraw]);
+  });
+
+  it("is the version this extension's description names", () => {
     const { description } = JSON.parse(readFileSync(join(ROOT, "safelight.json"), "utf8")) as { description: string };
-    expect(description).toContain(`LibRaw ${LIBRAW_VERSION}`);
+    expect(description).toContain(`LibRaw ${CURRENT.libraw}`);
   });
 });
 
@@ -90,12 +94,12 @@ describe("the built extension (run `npm run build` first)", () => {
     expect(/^\s*import\s|\bimport\s*\(|import\.meta/m.test(bundle())).toBe(false);
   });
 
-  it("ships LibRaw's files unchanged, with its licences and notice", () => {
-    for (const name of ["worker.js", "libraw.js", "libraw.wasm"]) {
-      expect(readFileSync(join(dist, LIBRAW_FOLDER, name)).equals(readFileSync(join(ROOT, "libraw", name)))).toBe(true);
+  it.each(BUILT)("ships LibRaw $libraw's files unchanged, with its licences and notice", ({ folder, source }) => {
+    for (const name of ["worker.js", "libraw.js", "libraw.wasm", "build.json"]) {
+      expect(readFileSync(join(dist, folder, name)).equals(readFileSync(join(ROOT, source, name)))).toBe(true);
     }
     for (const name of ["LibRaw-LICENSE.LGPL", "LibRaw-LICENSE.CDDL", "LibRaw-COPYRIGHT", "NOTICE.md", "PATCHES.md"]) {
-      expect(existsSync(join(dist, LIBRAW_FOLDER, name))).toBe(true);
+      expect(existsSync(join(dist, folder, name))).toBe(true);
     }
   });
 });

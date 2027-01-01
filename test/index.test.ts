@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import manifest from "../safelight.json";
 import { activate, deactivate } from "../src/index";
-import type { ImageDecoderContribution, SafelightAPI, SettingsContribution } from "../src/safelight";
+import type { ImageDecodeRequest, ImageDecoderContribution, SafelightAPI, SettingsContribution } from "../src/safelight";
 
 class FakeWorker {
   static made: FakeWorker[] = [];
@@ -46,9 +46,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const CURRENT = "asset://dist/libraw-0.22.3/worker.js";
+const EARLIER = "asset://dist/earlier/libraw-0.22.1/worker.js";
+
+const request = (readAs?: string): ImageDecodeRequest => ({
+  name: "a.nef",
+  fullSize: true,
+  background: false,
+  signal: new AbortController().signal,
+  read: async () => new ArrayBuffer(2 * 1024 * 1024),
+  extendTime: () => {},
+  ...(readAs === undefined ? {} : { readAs }),
+});
+
+/** The Workers started for a decode of each request, in turn. */
+async function startedFor(decoder: ImageDecoderContribution, ...versions: (string | undefined)[]): Promise<string[]> {
+  for (const readAs of versions) {
+    void Promise.resolve(decoder.decode(new File([], "a.nef"), request(readAs))).catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+  return FakeWorker.made.map((w) => w.url);
+}
+
 describe("the decoder it registers", () => {
-  it("stands where Safelight's own LibRaw did, its decodes filed as that one's were", () => {
-    expect(start().decoder).toMatchObject({ id: "libraw", label: "LibRaw 0.22.1", version: "0.22.1+5", readsAs: ["0.22.1+4"], concurrency: 3, runsToEnd: true });
+  it("stands where Safelight's own LibRaw did, and still reads files as that one", () => {
+    expect(start().decoder).toMatchObject({
+      id: "libraw",
+      label: "LibRaw 0.22.3",
+      version: "0.22.3+1",
+      readsAs: ["0.22.1+4", "0.22.1+5"],
+      concurrency: 3,
+      runsToEnd: true,
+    });
   });
 
   it("reads what its manifest says, so Safelight knows it while it is off", () => {
@@ -59,9 +88,19 @@ describe("the decoder it registers", () => {
     const { decoder } = start();
     expect(FakeWorker.made).toHaveLength(0);
     await decoder.warm?.();
-    expect(FakeWorker.made.map((w) => w.url)).toEqual(Array(3).fill("asset://dist/libraw-0.22.1/worker.js"));
+    expect(FakeWorker.made.map((w) => w.url)).toEqual(Array(3).fill(CURRENT));
     deactivate();
     expect(FakeWorker.made.every((w) => w.ended)).toBe(true);
+  });
+
+  it("reads a photo edited on LibRaw 0.22.1 with that LibRaw, started for the first such photo", async () => {
+    expect(await startedFor(start().decoder, undefined, "0.22.1+4", "0.22.1+5")).toEqual([CURRENT, EARLIER, EARLIER]);
+    deactivate();
+    expect(FakeWorker.made.every((w) => w.ended)).toBe(true);
+  });
+
+  it("reads every other photo with its own LibRaw, asked for a version it doesn't know too", async () => {
+    expect(await startedFor(start().decoder, undefined, "0.19.0+1")).toEqual([CURRENT, CURRENT]);
   });
 });
 

@@ -8,9 +8,9 @@
 
 import { decode, readInfo, type DecoderDeps } from "./decode";
 import { startLibRaw } from "./libraw";
-import { createPool, POOL_SIZE } from "./pool";
-import type { ImageDecoderContribution, SafelightAPI, SettingsField } from "./safelight";
-import { DECODER_VERSION, EARLIER_READINGS, LIBRAW_FOLDER, LIBRAW_VERSION } from "./version";
+import { createPool, POOL_SIZE, type PoolOptions } from "./pool";
+import type { ImageDecodeRequest, ImageDecoderContribution, SafelightAPI, SettingsField } from "./safelight";
+import { CURRENT, DECODER_VERSION, EARLIER, type Build } from "./version";
 
 /** Safelight knows this decoder by the id: it stands where its own LibRaw did. */
 export const DECODER_ID = "libraw";
@@ -38,36 +38,51 @@ const FIELDS: SettingsField[] = [
   },
 ];
 
-export function libRawDecoder(deps: DecoderDeps): ImageDecoderContribution {
+/** `current` reads a photo unless it was edited on one of `earlier`, by version. */
+export function libRawDecoder(current: DecoderDeps, earlier: ReadonlyMap<string, DecoderDeps>): ImageDecoderContribution {
+  const readerOf = ({ readAs }: ImageDecodeRequest): DecoderDeps => (readAs === undefined ? undefined : earlier.get(readAs)) ?? current;
   return {
     id: DECODER_ID,
-    label: `LibRaw ${LIBRAW_VERSION}`,
+    label: `LibRaw ${CURRENT.libraw}`,
     version: DECODER_VERSION,
+    readsAs: [...earlier.keys()],
     extensions: EXTENSIONS,
     concurrency: POOL_SIZE,
     runsToEnd: true,
-    readsAs: EARLIER_READINGS,
-    decode: (_file, request) => decode(request, deps),
-    readInfo: (_file, request) => readInfo(request, deps),
-    warm: () => deps.pool.warm(),
+    decode: (_file, request) => decode(request, readerOf(request)),
+    readInfo: (_file, request) => readInfo(request, readerOf(request)),
+    warm: () => current.pool.warm(),
   };
 }
+
+/** An earlier LibRaw's Workers end after this long without a photo edited on it:
+ *  many people have none left, and each holds its own memory. */
+const EARLIER_RESTS_AFTER_MS = 5 * 60_000;
 
 let stop: (() => void) | null = null;
 
 export function activate(api: SafelightAPI): void {
-  const start = () => startLibRaw(api.assetUrl(`dist/${LIBRAW_FOLDER}/worker.js`));
-  const pool = createPool(start);
-  stop = () => pool.dispose();
-  api.registerSettings({ title: "LibRaw Decoder", fields: FIELDS, keywords: ["RAW", "decoder", "Fujifilm", "X-Trans", "LibRaw"] });
-  api.library.registerDecoder(
-    libRawDecoder({
-      pool,
+  const reader = ({ folder }: Build, options?: PoolOptions): DecoderDeps => {
+    const start = () => startLibRaw(api.assetUrl(`dist/${folder}/worker.js`));
+    return {
+      pool: createPool(start, options),
       start,
       fujifilmFaster: () => api.settings.get<string>(FUJIFILM_SETTING, "best") === "faster",
       cores: () => globalThis.navigator?.hardwareConcurrency,
+    };
+  };
+  const current = reader(CURRENT);
+  const earlier = new Map(
+    EARLIER.flatMap((build) => {
+      const deps = reader(build, { restAfterMs: EARLIER_RESTS_AFTER_MS });
+      return build.versions.map((version) => [version, deps]);
     }),
   );
+  stop = () => {
+    for (const { pool } of new Set([current, ...earlier.values()])) pool.dispose();
+  };
+  api.registerSettings({ title: "LibRaw Decoder", fields: FIELDS, keywords: ["RAW", "decoder", "Fujifilm", "X-Trans", "LibRaw"] });
+  api.library.registerDecoder(libRawDecoder(current, earlier));
 }
 
 export function deactivate(): void {

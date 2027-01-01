@@ -85,6 +85,31 @@ describe("the pool", () => {
     expect(made).toHaveLength(POOL_SIZE);
   });
 
+  it("ends an idle pool's instances when told to, and starts them again for the next photo", () => {
+    const pool = createPool(start, { restAfterMs: 1_000 });
+    const first = pool.acquire();
+    const second = pool.acquire();
+    pool.release(first);
+    vi.advanceTimersByTime(2_000);
+    expect(ended).toEqual([]);
+    pool.release(second);
+    vi.advanceTimersByTime(999);
+    expect(ended).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(ended).toHaveLength(2);
+    expect(made).toHaveLength(2);
+    expect(pool.acquire()).toBe(made[2]);
+  });
+
+  it("counts a pool whose last busy instance broke as idle", () => {
+    const pool = createPool(start, { restAfterMs: 1_000 });
+    const broken = pool.acquire();
+    pool.release(pool.acquire());
+    pool.discard(broken);
+    vi.advanceTimersByTime(1_000);
+    expect(ended).toHaveLength(2);
+  });
+
   it("carries on with what it has when no more can be started", () => {
     let left = 1;
     vi.spyOn(console, "warn").mockImplementation(() => {});

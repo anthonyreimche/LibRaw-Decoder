@@ -1,0 +1,14 @@
+{
+  "name": "libraw-build",
+  "private": true,
+  "type": "module",
+  "description": "Builds LibRaw as WebAssembly for Safelight's LibRaw decoder.",
+  "scripts": {
+    "build": "node build.mjs",
+    "compare": "node compare.mjs",
+    "test": "node --test test/patch-glue.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}
