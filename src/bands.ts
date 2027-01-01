@@ -19,7 +19,8 @@
 //   sample when that is within a quarter of it. A crop would take its own
 //   brightest, so every band pins the level (adjustMaximumThr 0), and when the
 //   bands' brightest says the whole frame would have moved it, they decode
-//   again at the level it would have taken (userSat).
+//   again at the level it would have taken (userSat). A small frame's few bands are
+//   given that level at once (levelOf).
 //
 // Every instance is made for the decode and ended after it: LibRaw keeps a
 // cropbox across open() calls, so a pooled instance must never take one.
@@ -30,10 +31,20 @@ import type { LibRaw, LibRawSettings } from "./libraw";
  *  samples the interpolation reaches for. */
 export const BAND_HALO = 48;
 
+/** LibRaw refuses a shorter crop of an X-Trans frame. */
+const FEWEST_CROP_ROWS = 512;
+/** LibRaw interpolates in tiles of 512 rows, one every 496 from row 3. A crop that
+ *  starts a multiple of 496 rows down, and on the pattern, has the whole frame's. */
+const TILE_ROWS = 512;
+const FIRST_TILE_ROW = 3;
+const SAME_TILES_ROWS = 496 * 3;
+
 const PATTERN_ROWS = 6;
 const MIN_BAND_ROWS = 256;
 const MAX_BANDS = 8;
 const LIBRAW_ADJUST_MAXIMUM_THR = 0.75;
+/** With fewer bands than this, the white level is looked up first (levelOf). */
+const SEVERAL = 4;
 
 /** Rows `keepStart` to `keepEnd` go into the frame, decoded from a crop of
  *  rows `cropTop` to `cropBottom` (ends exclusive). */
@@ -63,6 +74,25 @@ export function planBands(height: number, count: number): Band[] {
       keepEnd,
       cropTop: Math.max(0, Math.floor((keepStart - BAND_HALO) / PATTERN_ROWS) * PATTERN_ROWS),
       cropBottom: Math.min(height, keepEnd + BAND_HALO),
+    });
+  }
+  return bands.every((b) => b.cropBottom - b.cropTop >= FEWEST_CROP_ROWS) ? bands : planSameTiles(height);
+}
+
+/** Bands for a frame too short for the plan above, 16 MP and under, which LibRaw
+ *  used to decode whole: fewer, and with that decode's own tiles, so the pixels are
+ *  the same to the bit. */
+function planSameTiles(height: number): Band[] {
+  const bands: Band[] = [];
+  for (let cropTop = 0; cropTop === 0 || height - cropTop >= FEWEST_CROP_ROWS; cropTop += SAME_TILES_ROWS) {
+    const next = cropTop + SAME_TILES_ROWS;
+    const last = height - next < FEWEST_CROP_ROWS;
+    bands.push({
+      keepStart: cropTop === 0 ? 0 : cropTop + BAND_HALO,
+      keepEnd: last ? height : next + BAND_HALO,
+      cropTop,
+      // To the end of the tile its last rows are in.
+      cropBottom: last ? height : Math.min(height, next + FIRST_TILE_ROW + TILE_ROWS + BAND_HALO),
     });
   }
   return bands;
@@ -120,6 +150,19 @@ async function decodeBand(
   return { data, stride, maximum: num(colour.maximum), dataMaximum: num(colour.data_maximum) };
 }
 
+/** The white level LibRaw would take for the whole frame when that isn't the
+ *  camera's own, read from a half-size decode: a tenth of the time of a full one,
+ *  where decoding the few large bands of a small frame twice would take longer than
+ *  decoding it whole. */
+async function levelOf(instance: LibRaw, buffer: ArrayBuffer, settings: LibRawSettings, threshold: number): Promise<number | undefined> {
+  await instance.open(new Uint8Array(buffer.slice(0)), { ...settings, userFlip: 0, halfSize: true, adjustMaximumThr: 0 });
+  if (!(await instance.imageData())) return undefined;
+  const colour = recordOf(recordOf(await instance.metadata()).color_data);
+  const maximum = num(colour.maximum);
+  const level = adjustedMaximum(maximum, num(colour.data_maximum), threshold);
+  return level !== maximum ? level : undefined;
+}
+
 function stitch(parts: BandImage[], plan: Band[], width: number, height: number): BandedFrame | null {
   const stride = parts[0].stride;
   if (parts.some((p) => p.stride !== stride)) return null;
@@ -158,13 +201,14 @@ export async function decodeInBands(
     Promise.race([Promise.all(plan.map((band, i) => decodeBand(instances[i], buffer, settings, sensor.width, band, userSat))), expired]);
   try {
     for (const _ of plan) instances.push(makeInstance());
-    let images = await all();
+    const threshold = typeof settings.adjustMaximumThr === "number" ? settings.adjustMaximumThr : LIBRAW_ADJUST_MAXIMUM_THR;
+    const known = plan.length < SEVERAL ? await Promise.race([levelOf(instances[0], buffer, settings, threshold), expired]) : undefined;
+    let images = await all(known);
     if (!complete(images)) return null;
     const maximum = images[0].maximum;
     if (maximum <= 0 || images.some((p) => p.maximum !== maximum)) return null;
-    const threshold = typeof settings.adjustMaximumThr === "number" ? settings.adjustMaximumThr : LIBRAW_ADJUST_MAXIMUM_THR;
     const level = adjustedMaximum(maximum, Math.max(...images.map((p) => p.dataMaximum)), threshold);
-    if (level !== maximum) {
+    if (known === undefined && level !== maximum) {
       images = await all(level);
       if (!complete(images)) return null;
     }

@@ -40,6 +40,29 @@ describe("planBands", () => {
     for (const b of planBands(4170, 8)) expect(b.cropTop % 6).toBe(0);
   });
 
+  it("gives LibRaw no crop shorter than it takes, in a frame of any height", () => {
+    for (let height = 512; height <= 9000; height += 2) {
+      const bands = planBands(height, 8);
+      bands.forEach((b, i) => {
+        const fits = b.cropBottom - b.cropTop >= 512 && b.cropTop % 6 === 0 && b.cropTop >= 0 && b.cropBottom <= height;
+        const follows = b.keepStart === (bands[i - 1]?.keepEnd ?? 0) && b.keepStart >= b.cropTop && b.keepEnd <= b.cropBottom;
+        if (!fits || !follows) throw new Error(`${height} rows: ${JSON.stringify(bands)}`);
+      });
+      if (bands.at(-1)?.keepEnd !== height) throw new Error(`${height} rows: ${JSON.stringify(bands)}`);
+    }
+  });
+
+  it("starts a 16 MP frame's crops on LibRaw's own tiles, each to the end of the tile it keeps rows of", () => {
+    expect(planBands(3288, 8)).toEqual([
+      { keepStart: 0, keepEnd: 1536, cropTop: 0, cropBottom: 2051 },
+      { keepStart: 1536, keepEnd: 3288, cropTop: 1488, cropBottom: 3288 },
+    ]);
+  });
+
+  it("leaves the crops of a taller frame as they were", () => {
+    expect(planBands(4170, 8)[1]).toEqual({ keepStart: 522, keepEnd: 1044, cropTop: 474, cropBottom: 1092 });
+  });
+
   it("makes fewer bands than asked when the rows run short", () => {
     expect(planBands(600, 8).length).toBeLessThan(8);
     expect(planBands(200, 8)).toHaveLength(1);
@@ -108,7 +131,7 @@ interface FakeLog {
 
 /** LibRaw instances answering crops of a `width` x `height` frame, three
  *  samples a pixel, each band's brightest sample `dataMaximum(cropTop)`. */
-function fakeLibRaw(width: number, height: number, log: FakeLog, opts: { failCropTop?: number; dataMaximum?: (top: number) => number } = {}) {
+function fakeLibRaw(width: number, height: number, log: FakeLog, opts: { failCropTop?: number; fewestRows?: number; dataMaximum?: (top: number) => number } = {}) {
   return (): LibRaw => {
     let crop: [number, number, number, number] = [0, 0, width, height];
     let settings: Record<string, unknown> = {};
@@ -120,7 +143,7 @@ function fakeLibRaw(width: number, height: number, log: FakeLog, opts: { failCro
       },
       async imageData() {
         const [left, top, w, h] = crop;
-        if (top === opts.failCropTop) return undefined;
+        if (top === opts.failCropTop || h < (opts.fewestRows ?? 0)) return undefined;
         const data = new Uint16Array(w * h * 3);
         for (let y = 0; y < h; y++)
           for (let x = 0; x < w; x++)
@@ -146,7 +169,7 @@ describe("decodeInBands", () => {
   it("stitches the bands into the whole frame", async () => {
     const log: FakeLog = { opens: [], terminated: 0 };
     const width = 30;
-    const height = 1200;
+    const height = 2400;
     const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width, height }, 4, fakeLibRaw(width, height, log), 60_000);
     expect(out).not.toBeNull();
     expect(out).toMatchObject({ width, height, bands: 4 });
@@ -159,7 +182,7 @@ describe("decodeInBands", () => {
 
   it("asks each band for its crop as the sensor lies, its white level pinned", async () => {
     const log: FakeLog = { opens: [], terminated: 0 };
-    await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 1200 }, 4, fakeLibRaw(30, 1200, log), 60_000);
+    await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 2400 }, 4, fakeLibRaw(30, 2400, log), 60_000);
     expect(log.opens).toHaveLength(4);
     for (const s of log.opens) {
       expect(s).toMatchObject({ ...SETTINGS, userFlip: 0, adjustMaximumThr: 0 });
@@ -170,11 +193,28 @@ describe("decodeInBands", () => {
     }
   });
 
+  it("takes a 16 MP frame in bands, which LibRaw refuses in crops under 512 rows", async () => {
+    const log: FakeLog = { opens: [], terminated: 0 };
+    const height = 3264;
+    const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 6, height }, 8, fakeLibRaw(6, height, log, { fewestRows: 512 }), 60_000);
+    expect(out).toMatchObject({ width: 6, height, bands: 2 });
+    let wrong = 0;
+    for (let y = 0; y < height; y++) if (out!.pixels[y * 6 * 3] !== sample(y, 0, 0)) wrong++;
+    expect(wrong).toBe(0);
+  });
+
+  it("looks a small frame's white level up first, and decodes its bands once", async () => {
+    const log: FakeLog = { opens: [], terminated: 0 };
+    const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 6, height: 3288 }, 8, fakeLibRaw(6, 3288, log, { dataMaximum: () => 15000 }), 60_000);
+    expect(out).toMatchObject({ bands: 2 });
+    expect(log.opens.map((o) => [o.halfSize === true, o.userSat])).toEqual([[true, undefined], [false, 15000], [false, 15000]]);
+  });
+
   it("decodes again at the white level LibRaw would have taken from the whole frame", async () => {
     const log: FakeLog = { opens: [], terminated: 0 };
     // The brightest sample sits in the band that starts lowest: 15000 of 15361.
-    const dataMaximum = (top: number) => (top > 600 ? 15000 : 9000);
-    const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 1200 }, 4, fakeLibRaw(30, 1200, log, { dataMaximum }), 60_000);
+    const dataMaximum = (top: number) => (top > 1200 ? 15000 : 9000);
+    const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 2400 }, 4, fakeLibRaw(30, 2400, log, { dataMaximum }), 60_000);
     expect(out).not.toBeNull();
     expect(log.opens).toHaveLength(8);
     for (const s of log.opens.slice(4)) expect(s).toMatchObject({ adjustMaximumThr: 0, userSat: 15000 });
@@ -182,26 +222,26 @@ describe("decodeInBands", () => {
 
   it("gives up, ending every instance, when a band answers no image", async () => {
     const log: FakeLog = { opens: [], terminated: 0 };
-    const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 1200 }, 4, fakeLibRaw(30, 1200, log, { failCropTop: 0 }), 60_000);
+    const out = await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 2400 }, 4, fakeLibRaw(30, 2400, log, { failCropTop: 0 }), 60_000);
     expect(out).toBeNull();
     expect(log.terminated).toBe(4);
   });
 
   it("ends every instance once it has the frame", async () => {
     const log: FakeLog = { opens: [], terminated: 0 };
-    await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 1200 }, 4, fakeLibRaw(30, 1200, log), 60_000);
+    await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 2400 }, 4, fakeLibRaw(30, 2400, log), 60_000);
     expect(log.terminated).toBe(4);
   });
 
   it("gives up when an instance can't be made, ending the ones that were", async () => {
     const log: FakeLog = { opens: [], terminated: 0 };
-    const make = fakeLibRaw(30, 1200, log);
+    const make = fakeLibRaw(30, 2400, log);
     let made = 0;
     const scarce = () => {
       if (++made > 2) throw new Error("no more workers");
       return make();
     };
-    expect(await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 1200 }, 4, scarce, 60_000)).toBeNull();
+    expect(await decodeInBands(new ArrayBuffer(64), SETTINGS, { width: 30, height: 2400 }, 4, scarce, 60_000)).toBeNull();
     expect(log.terminated).toBe(2);
   });
 });

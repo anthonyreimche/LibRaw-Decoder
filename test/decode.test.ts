@@ -262,7 +262,7 @@ describe("a file it can't decode", () => {
 
 describe("an X-Trans RAF", () => {
   const WIDTH = 8;
-  const HEIGHT = 1024;
+  const HEIGHT = 2400;
   const xtrans = { model: "X-T4", size: 2 * MB };
 
   beforeEach(() => {
