@@ -40,6 +40,8 @@ Every other file tried, from more than 130 cameras, gives exactly the same image
 
 Decoders from other extensions can be put before this one, for each format, in **Preferences ▸ File formats**.
 
+![File formats in Preferences: two decoders for NEF, the one tried first on top, with arrows to change the order.](media/panel.webp)
+
 ## Development
 
 `npm run check` typechecks, builds and runs the tests. `libraw/` holds LibRaw's build with its licences (`NOTICE.md`, `PATCHES.md`), and `earlier/` the build photos may still have been edited on. Each folder's `build.json` names its version; `src/version.ts` has the revision Safelight files its decodes under. `libraw-build/` builds LibRaw itself.

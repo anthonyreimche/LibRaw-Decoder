@@ -1,7 +1,7 @@
 {
   "name": "safelight-libraw-decoder",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "LibRaw Decoder extension for Safelight: opens RAW photos with LibRaw.",
   "type": "module",
   "scripts": {
